@@ -1,49 +1,73 @@
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap');
 @import 'tailwindcss';
 @import 'tw-animate-css';
 
 @theme inline {
   --font-sans: 'Plus Jakarta Sans', sans-serif;
-  --color-background: hsl(222 47% 11%);
-  --color-foreground: hsl(210 40% 98%);
-  --color-card: hsl(222 47% 15%);
-  --color-card-foreground: hsl(210 40% 98%);
-  --color-primary: hsl(152 100% 33%);
+  --color-background: hsl(0 0% 100%);
+  --color-foreground: hsl(0 0% 8%);
+  --color-card: hsl(0 0% 98%);
+  --color-card-foreground: hsl(0 0% 8%);
+  --color-card-border: hsl(0 12% 91%);
+  --color-popover: hsl(0 0% 100%);
+  --color-popover-foreground: hsl(0 0% 8%);
+  --color-primary: hsl(0 84% 42%);
   --color-primary-foreground: hsl(0 0% 100%);
-  --color-secondary: hsl(217 32% 17%);
-  --color-secondary-foreground: hsl(210 40% 98%);
-  --color-accent: hsl(43 100% 50%);
-  --color-accent-foreground: hsl(0 0% 10%);
-  --color-destructive: hsl(0 62.8% 30.6%);
-  --color-destructive-foreground: hsl(210 40% 98%);
-  --color-border: hsl(217 32% 17%);
-  --color-input: hsl(217 32% 17%);
-  --color-ring: hsl(152 100% 33%);
-  --color-muted: hsl(217 32% 17%);
-  --color-muted-foreground: hsl(215 20.2% 65.1%);
+  --color-secondary: hsl(0 10% 95%);
+  --color-secondary-foreground: hsl(0 0% 20%);
+  --color-muted: hsl(0 8% 95%);
+  --color-muted-foreground: hsl(0 5% 46%);
+  --color-accent: hsl(0 84% 42%);
+  --color-accent-foreground: hsl(0 0% 100%);
+  --color-destructive: hsl(0 84% 42%);
+  --color-destructive-foreground: hsl(0 0% 100%);
+  --color-border: hsl(0 10% 90%);
+  --color-input: hsl(0 10% 90%);
+  --color-ring: hsl(0 84% 42%);
+  --color-sidebar: hsl(0 0% 98%);
+  --color-sidebar-foreground: hsl(0 0% 8%);
+  --color-sidebar-border: hsl(0 10% 90%);
+  --color-sidebar-primary: hsl(0 84% 42%);
+  --color-sidebar-primary-foreground: hsl(0 0% 100%);
+  --color-sidebar-accent: hsl(0 10% 95%);
+  --color-sidebar-accent-foreground: hsl(0 0% 20%);
+  --color-sidebar-ring: hsl(0 84% 42%);
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
 }
 
 :root {
-  --background: 222 47% 11%;
-  --foreground: 210 40% 98%;
-  --card: 222 47% 15%;
-  --card-foreground: 210 40% 98%;
-  --primary: 152 100% 33%;
+  --background: 0 0% 100%;
+  --foreground: 0 0% 8%;
+  --card: 0 0% 98%;
+  --card-foreground: 0 0% 8%;
+  --card-border: 0 12% 91%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 0 0% 8%;
+  --primary: 0 84% 42%;
   --primary-foreground: 0 0% 100%;
-  --secondary: 217 32% 17%;
-  --secondary-foreground: 210 40% 98%;
-  --accent: 43 100% 50%;
-  --accent-foreground: 0 0% 10%;
-  --destructive: 0 62.8% 30.6%;
-  --destructive-foreground: 210 40% 98%;
-  --border: 217 32% 17%;
-  --input: 217 32% 17%;
-  --ring: 152 100% 33%;
-  --muted: 217 32% 17%;
-  --muted-foreground: 215 20.2% 65.1%;
+  --secondary: 0 10% 95%;
+  --secondary-foreground: 0 0% 20%;
+  --muted: 0 8% 95%;
+  --muted-foreground: 0 5% 46%;
+  --accent: 0 84% 42%;
+  --accent-foreground: 0 0% 100%;
+  --destructive: 0 84% 42%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 0 10% 90%;
+  --input: 0 10% 90%;
+  --ring: 0 84% 42%;
   --radius: 0.5rem;
 }
 
 body {
-  @apply font-sans antialiased bg-background text-foreground selection:bg-primary/30;
+  @apply font-sans antialiased bg-background text-foreground selection:bg-primary/20 selection:text-primary;
 }
+
+/* Subtle red tint on scrollbars */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: hsl(0 10% 95%); }
+::-webkit-scrollbar-thumb { background: hsl(0 84% 72%); border-radius: 9999px; }
+::-webkit-scrollbar-thumb:hover { background: hsl(0 84% 42%); }

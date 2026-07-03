@@ -14,7 +14,7 @@ function App() {
           <Route component={() => <div className="flex h-screen items-center justify-center">Not Found</div>} />
         </Switch>
       </WouterRouter>
-      <Toaster theme="dark" position="top-right" richColors />
+      <Toaster theme="light" position="top-right" richColors />
     </QueryClientProvider>
   );
 }
