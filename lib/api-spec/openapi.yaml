@@ -3,20 +3,30 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Tutor Platform API — Kiamaina Senior School
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: users
+    description: User operations
+  - name: videos
+    description: Video operations
+  - name: admin
+    description: Admin operations
+  - name: teacher
+    description: Teacher operations
+  - name: payments
+    description: Payment operations
+
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -24,6 +34,134 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /users:
+    get:
+      operationId: listUsers
+      tags: [users]
+      summary: List all users
+      responses:
+        "200":
+          description: List of users
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/User"
+
+  /admin/metrics:
+    get:
+      operationId: getAdminMetrics
+      tags: [admin]
+      summary: Get admin dashboard metrics
+      responses:
+        "200":
+          description: Admin metrics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminMetrics"
+
+  /videos:
+    get:
+      operationId: listVideos
+      tags: [videos]
+      summary: Get videos with access evaluation for a student
+      parameters:
+        - name: student_id
+          in: query
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Videos with access info
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/VideoWithAccess"
+    post:
+      operationId: uploadVideo
+      tags: [videos]
+      summary: Upload a new educational video
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VideoInput"
+      responses:
+        "201":
+          description: Video uploaded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessMessage"
+
+  /teacher/{teacherId}/metrics:
+    get:
+      operationId: getTeacherMetrics
+      tags: [teacher]
+      summary: Get teacher dashboard metrics
+      parameters:
+        - name: teacherId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Teacher metrics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeacherMetrics"
+
+  /payments/simulate-term:
+    post:
+      operationId: simulateTermPayment
+      tags: [payments]
+      summary: Simulate M-Pesa term fee payment for a student
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TermPaymentInput"
+      responses:
+        "200":
+          description: Payment processed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessMessage"
+        "404":
+          description: Student not found
+
+  /payments/simulate-premium:
+    post:
+      operationId: simulatePremiumPayment
+      tags: [payments]
+      summary: Simulate M-Pesa premium purchase (single video or subscription)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PremiumPaymentInput"
+      responses:
+        "200":
+          description: Purchase complete
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessMessage"
+        "400":
+          description: Invalid payment input
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +172,131 @@ components:
       required:
         - status
 
+    User:
+      type: object
+      required: [id, name, email, role, active_term_paid, school_subheading]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+          enum: [student, teacher, admin]
+        active_term_paid:
+          type: boolean
+        school_subheading:
+          type: string
+
+    VideoWithAccess:
+      type: object
+      required: [id, title, description, video_url, tier_type, price_kes, teacher_id, teacher_name, has_access]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        description:
+          type: ["string", "null"]
+        video_url:
+          type: string
+        tier_type:
+          type: string
+          enum: [base, premium]
+        price_kes:
+          type: number
+        teacher_id:
+          type: integer
+        teacher_name:
+          type: string
+        has_access:
+          type: boolean
+
+    VideoInput:
+      type: object
+      required: [teacher_id, title, description, tier_type]
+      properties:
+        teacher_id:
+          type: integer
+        title:
+          type: string
+        description:
+          type: string
+        tier_type:
+          type: string
+          enum: [base, premium]
+        price_kes:
+          type: number
+          default: 0
+
+    AdminMetrics:
+      type: object
+      required: [total_students, total_teachers, total_revenue]
+      properties:
+        total_students:
+          type: integer
+        total_teachers:
+          type: integer
+        total_revenue:
+          type: number
+
+    TeacherVideo:
+      type: object
+      required: [id, title, tier_type, price_kes, views]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        tier_type:
+          type: string
+          enum: [base, premium]
+        price_kes:
+          type: number
+        views:
+          type: integer
+
+    TeacherMetrics:
+      type: object
+      required: [weekly_count, total_earnings, videos]
+      properties:
+        weekly_count:
+          type: integer
+        total_earnings:
+          type: number
+        videos:
+          type: array
+          items:
+            $ref: "#/components/schemas/TeacherVideo"
+
+    TermPaymentInput:
+      type: object
+      required: [student_id]
+      properties:
+        student_id:
+          type: integer
+
+    PremiumPaymentInput:
+      type: object
+      required: [student_id, payment_type]
+      properties:
+        student_id:
+          type: integer
+        payment_type:
+          type: string
+          enum: [single, subscription]
+        video_id:
+          type: ["integer", "null"]
+        teacher_id:
+          type: ["integer", "null"]
+
+    SuccessMessage:
+      type: object
+      required: [status, message]
+      properties:
+        status:
+          type: string
+        message:
+          type: string

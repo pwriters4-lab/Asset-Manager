@@ -1,0 +1,730 @@
+import datetime
+import os
+from typing import List, Optional
+from fastapi import FastAPI, Depends, HTTPException, status, Form
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel
+from sqlalchemy import create_engine, Column, Integer, String, Boolean, Float, DateTime, ForeignKey
+from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import sessionmaker, Session
+
+# ==========================================
+# 1. DATABASE CONFIGURATION & MODELS
+# ==========================================
+DATABASE_URL = "sqlite:///./tutor_platform.db"
+engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+Base = declarative_base()
+
+class User(Base):
+    __tablename__ = "users"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    email = Column(String, unique=True, index=True, nullable=False)
+    role = Column(String, nullable=False)  # 'student', 'teacher', 'admin'
+    active_term_paid = Column(Boolean, default=False)
+    school_subheading = Column(String, default="Kiamaina Senior School")
+
+class Video(Base):
+    __tablename__ = "videos"
+    id = Column(Integer, primary_key=True, index=True)
+    teacher_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    title = Column(String, nullable=False)
+    description = Column(String)
+    video_url = Column(String, nullable=False)
+    tier_type = Column(String, default="base")  # 'base' or 'premium'
+    price_kes = Column(Float, default=0.0)
+    upload_timestamp = Column(DateTime, default=datetime.datetime.utcnow)
+
+class PremiumPurchase(Base):
+    __tablename__ = "premium_purchases"
+    id = Column(Integer, primary_key=True, index=True)
+    student_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    video_id = Column(Integer, ForeignKey("videos.id"), nullable=False)
+    purchase_timestamp = Column(DateTime, default=datetime.datetime.utcnow)
+
+class TeacherSubscription(Base):
+    __tablename__ = "teacher_subscriptions"
+    id = Column(Integer, primary_key=True, index=True)
+    student_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    teacher_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    expiry_date = Column(DateTime, nullable=False)
+
+Base.metadata.create_all(bind=engine)
+
+# ==========================================
+# 2. SEED SEED DATA FOR DEMO PURPOSES
+# ==========================================
+def seed_data():
+    db = SessionLocal()
+    if db.query(User).count() == 0:
+        # Admins
+        admin = User(name="Principal Mwangi", email="admin@kiamaina.ac.ke", role="admin", active_term_paid=True)
+        # Teachers
+        t1 = User(name="Mr. Kamau (Physics)", email="kamau@kiamaina.ac.ke", role="teacher", active_term_paid=True)
+        t2 = User(name="Mrs. Otieno (Chemistry)", email="otieno@kiamaina.ac.ke", role="teacher", active_term_paid=True)
+        # Students
+        s1 = User(name="Alex Kiprono", email="alex@student.co.ke", role="student", active_term_paid=True)
+        s2 = User(name="Grace Wanjiku", email="grace@student.co.ke", role="student", active_term_paid=False)
+        
+        db.add_all([admin, t1, t2, s1, s2])
+        db.commit()
+        db.refresh(t1)
+        db.refresh(t2)
+
+        # Prepopulate sample educational videos (Public Open-Source Streams)
+        v1 = Video(teacher_id=t1.id, title="Introduction to Classical Mechanics", description="Understanding Newton's laws of motion with daily practical use cases.", video_url="https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4", tier_type="base", price_kes=0)
+        v2 = Video(teacher_id=t1.id, title="Wave Optics & Light Interference", description="Advanced breakdown of Young's Double Slit Experiment.", video_url="https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4", tier_type="base", price_kes=0)
+        v3 = Video(teacher_id=t1.id, title="Quantum Physics Masterclass", description="Comprehensive deep dive into quantum tunneling. Required for top grades.", video_url="https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4", tier_type="premium", price_kes=100)
+        
+        v4 = Video(teacher_id=t2.id, title="Organic Chemistry: Hydrocarbons", description="Naming rules and chemical properties of Alkanes, Alkenes and Alkynes.", video_url="https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4", tier_type="base", price_kes=0)
+        
+        db.add_all([v1, v2, v3, v4])
+        db.commit()
+    db.close()
+
+seed_data()
+
+# ==========================================
+# 3. FASTAPI SETUP & ENDPOINTS
+# ==========================================
+app = FastAPI(title="Tutor - White-Label Content Platform")
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+# API: Fetch all initialization configurations/users
+@app.get("/api/users")
+def get_users(db: Session = Depends(get_db)):
+    return db.query(User).all()
+
+# API: Admin General Performance metrics
+@app.get("/api/admin/metrics")
+def get_admin_metrics(db: Session = Depends(get_db)):
+    total_students = db.query(User).filter(User.role == "student").count()
+    total_teachers = db.query(User).filter(User.role == "teacher").count()
+    
+    # Financial calculation simulation
+    term_payments = db.query(User).filter(User.role == "student", User.active_term_paid == True).count() * 3000
+    single_video_sales = db.query(PremiumPurchase).count() * 100
+    subscription_sales = db.query(TeacherSubscription).count() * 1000
+    total_revenue = term_payments + single_video_sales + subscription_sales
+    
+    return {
+        "total_students": total_students,
+        "total_teachers": total_teachers,
+        "total_revenue": total_revenue
+    }
+
+# API: Handle M-Pesa Term Payments Simulation
+@app.post("/api/payments/simulate-term")
+def simulate_term_payment(student_id: int = Form(...), db: Session = Depends(get_db)):
+    student = db.query(User).filter(User.id == student_id, User.role == "student").first()
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found")
+    student.active_term_paid = True
+    db.commit()
+    return {"status": "success", "message": f"KES 3,000 Term Access payment processed successfully for {student.name}."}
+
+# API: Get Videos Collection with Access Evaluation Rights for a specific Student
+@app.get("/api/videos")
+def get_videos(student_id: int, db: Session = Depends(get_db)):
+    student = db.query(User).filter(User.id == student_id).first()
+    videos = db.query(Video).all()
+    output = []
+    
+    for v in videos:
+        teacher = db.query(User).filter(User.id == v.teacher_id).first()
+        # Evaluate streaming access authorization
+        has_access = False
+        if student and student.active_term_paid:
+            if v.tier_type == "base":
+                has_access = True
+            else:
+                # Check single item unlock purchase
+                purchased = db.query(PremiumPurchase).filter(PremiumPurchase.student_id == student_id, PremiumPurchase.video_id == v.id).first()
+                # Check teacher monthly membership pass
+                subscribed = db.query(TeacherSubscription).filter(
+                    TeacherSubscription.student_id == student_id,
+                    TeacherSubscription.teacher_id == v.teacher_id,
+                    TeacherSubscription.expiry_date > datetime.datetime.utcnow()
+                ).first()
+                if purchased or subscribed:
+                    has_access = True
+                    
+        output.append({
+            "id": v.id,
+            "title": v.title,
+            "description": v.description,
+            "video_url": v.video_url if has_access else "",
+            "tier_type": v.tier_type,
+            "price_kes": v.price_kes,
+            "teacher_id": v.teacher_id,
+            "teacher_name": teacher.name if teacher else "Unknown Instructor",
+            "has_access": has_access
+        })
+    return output
+
+# API: Teacher Metrics Dashboard view
+@app.get("/api/teacher/{teacher_id}/metrics")
+def get_teacher_metrics(teacher_id: int, db: Session = Depends(get_db)):
+    # Calculate weekly target performance counts
+    one_week_ago = datetime.datetime.utcnow() - datetime.timedelta(days=7)
+    weekly_base_videos_count = db.query(Video).filter(
+        Video.teacher_id == teacher_id,
+        Video.tier_type == "base",
+        Video.upload_timestamp >= one_week_ago
+    ).count()
+    
+    # Calculate unique contextual monetization returns
+    videos = db.query(Video).filter(Video.teacher_id == teacher_id).all()
+    video_ids = [v.id for v in videos]
+    
+    single_unlock_earnings = db.query(PremiumPurchase).filter(PremiumPurchase.video_id.in_(video_ids)).count() * 100 if video_ids else 0
+    subscription_earnings = db.query(TeacherSubscription).filter(TeacherSubscription.teacher_id == teacher_id).count() * 1000
+    
+    total_earnings = single_unlock_earnings + subscription_earnings
+    uploaded_videos = [{
+        "id": v.id,
+        "title": v.title,
+        "tier_type": v.tier_type,
+        "price_kes": v.price_kes,
+        "views": 42 # Mock baseline metrics representation
+    } for v in videos]
+
+    return {
+        "weekly_count": weekly_base_videos_count,
+        "total_earnings": total_earnings,
+        "videos": uploaded_videos
+    }
+
+# API: Upload a New Educational Resource
+@app.post("/api/videos/upload")
+def upload_video(
+    teacher_id: int = Form(...),
+    title: str = Form(...),
+    description: str = Form(...),
+    tier_type: str = Form(...),
+    price_kes: float = Form(0.0),
+    db: Session = Depends(get_db)
+):
+    # Safe fallback default test paths
+    sample_urls = [
+        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4"
+    ]
+    import random
+    selected_url = random.choice(sample_urls)
+    
+    new_video = Video(
+        teacher_id=teacher_id,
+        title=title,
+        description=description,
+        video_url=selected_url,
+        tier_type=tier_type,
+        price_kes=price_kes if tier_type == "premium" else 0.0
+    )
+    db.add(new_video)
+    db.commit()
+    return {"status": "success", "message": "Video successfully published onto the pipeline."}
+
+# API: M-Pesa Premium Resource Checkout Simulator
+@app.post("/api/payments/simulate-premium")
+def simulate_premium_payment(
+    student_id: int = Form(...),
+    payment_type: str = Form(...), # 'single' or 'subscription'
+    video_id: Optional[int] = Form(None),
+    teacher_id: Optional[int] = Form(None),
+    db: Session = Depends(get_db)
+):
+    if payment_type == "single":
+        if not video_id:
+            raise HTTPException(status_code=400, detail="Missing configuration details")
+        purchase = PremiumPurchase(student_id=student_id, video_id=video_id)
+        db.add(purchase)
+        db.commit()
+        return {"status": "success", "message": "Single video paywall unlocked successfully."}
+        
+    elif payment_type == "subscription":
+        if not teacher_id:
+            raise HTTPException(status_code=400, detail="Missing configuration details")
+        expiry = datetime.datetime.utcnow() + datetime.timedelta(days=30)
+        sub = TeacherSubscription(student_id=student_id, teacher_id=teacher_id, expiry_date=expiry)
+        db.add(sub)
+        db.commit()
+        return {"status": "success", "message": "30-Day Premium Teacher Pass generated successfully."}
+        
+    raise HTTPException(status_code=400, detail="Unsupported payment methodology")
+
+
+# ==========================================
+# 4. FRONTEND INTERFACE GENERATION (SPA HTML)
+# ==========================================
+@app.get("/", response_class=HTMLResponse)
+def index_portal():
+    return """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tutor Platform - Kiamaina Senior School</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .premium-blur { filter: blur(6px); pointer-events: none; }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen font-sans">
+
+    <header class="bg-slate-950 border-b border-slate-800 sticky top-0 z-50 px-6 py-3 flex justify-between items-center shadow-lg">
+        <div class="flex items-center space-x-3">
+            <span class="text-xl font-black tracking-wider text-emerald-400">TUTOR</span>
+            <span class="text-xs bg-slate-800 text-slate-400 px-2.5 py-1 rounded font-mono border border-slate-700">Kiamaina Senior School</span>
+        </div>
+        <div class="flex items-center space-x-3">
+            <label class="text-xs font-semibold text-slate-400 tracking-wider">MOCK LOGIN INTERFACE:</label>
+            <select id="userSelector" onchange="switchContextUser()" class="bg-slate-900 border border-slate-700 text-emerald-400 text-xs rounded-md px-3 py-1.5 font-medium focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+                </select>
+        </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto p-6">
+        
+        <div id="paymentLoader" class="hidden fixed inset-0 bg-slate-950/80 flex flex-col justify-center items-center z-50">
+            <div class="animate-spin rounded-full h-14 w-14 border-4 border-t-emerald-500 border-r-transparent border-b-emerald-500 border-l-transparent"></div>
+            <p class="mt-4 text-emerald-400 font-medium tracking-wide animate-pulse">Processing Safaricom Daraja STK Push Paywall Unlock...</p>
+        </div>
+
+        <div id="premiumModal" class="hidden fixed inset-0 bg-slate-950/90 flex justify-center items-center z-40 p-4">
+            <div class="bg-slate-900 border border-slate-800 max-w-md w-full rounded-xl p-6 shadow-2xl relative">
+                <button onclick="closePremiumModal()" class="absolute top-4 right-4 text-slate-400 hover:text-slate-200 text-xl font-bold">&times;</button>
+                <h3 class="text-xl font-bold text-slate-100 mb-2">💎 Unlock Premium Educational Asset</h3>
+                <p class="text-sm text-slate-400 mb-6">This content is restricted by the instructor's premium tiered curriculum settings. Select your preferred checkout channel:</p>
+                <div class="space-y-3">
+                    <button id="btnBuySingle" class="w-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-left p-4 rounded-lg flex justify-between items-center transition">
+                        <div>
+                            <div class="font-bold text-slate-200 text-sm">Unlock Individual Video</div>
+                            <div class="text-xs text-slate-400">Instant lifetime access to this specific topic unit</div>
+                        </div>
+                        <div class="text-emerald-400 font-black text-sm">KES 100</div>
+                    </button>
+                    <button id="btnBuySub" class="w-full bg-emerald-950/40 hover:bg-emerald-900/40 border border-emerald-800/60 text-left p-4 rounded-lg flex justify-between items-center transition">
+                        <div>
+                            <div class="font-bold text-emerald-300 text-sm">30-Day Teacher Premium Pass</div>
+                            <div class="text-xs text-emerald-400/80">Unlock ALL premium assets created by this specific tutor</div>
+                        </div>
+                        <div class="text-emerald-400 font-black text-sm">KES 1,000</div>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <section id="adminView" class="hidden space-y-6">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+                <div class="bg-slate-950 border border-slate-800 p-6 rounded-xl shadow-md">
+                    <div class="text-xs font-semibold text-slate-400 tracking-wider uppercase mb-1">Total Active Students</div>
+                    <div id="metricStudents" class="text-3xl font-extrabold text-slate-100">-</div>
+                </div>
+                <div class="bg-slate-950 border border-slate-800 p-6 rounded-xl shadow-md">
+                    <div class="text-xs font-semibold text-slate-400 tracking-wider uppercase mb-1">Onboarded Certified Faculty</div>
+                    <div id="metricTeachers" class="text-3xl font-extrabold text-slate-100">-</div>
+                </div>
+                <div class="bg-slate-950 border border-emerald-900/50 p-6 rounded-xl shadow-md bg-gradient-to-br from-slate-950 to-emerald-950/20">
+                    <div class="text-xs font-semibold text-emerald-400 tracking-wider uppercase mb-1">Total System Revenue Collected</div>
+                    <div id="metricRevenue" class="text-3xl font-extrabold text-emerald-400">KES -</div>
+                </div>
+            </div>
+
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-6 shadow-md">
+                <h2 class="text-lg font-bold text-slate-200 mb-4">🏫 Student Administration & Financial Compliance Roster</h2>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-sm text-slate-300">
+                        <thead class="bg-slate-900 text-xs uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                            <tr>
+                                <th class="py-3 px-4">Student Name</th>
+                                <th class="py-3 px-4">Contact Profile</th>
+                                <th class="py-3 px-4">Term Access Pass State</th>
+                                <th class="py-3 px-4 text-right">Administrative Action Operations</th>
+                            </tr>
+                        </thead>
+                        <tbody id="adminStudentTable" class="divide-y divide-slate-800">
+                            </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <section id="teacherView" class="hidden grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div class="space-y-6 lg:col-span-1">
+                <div class="bg-slate-950 border border-slate-800 rounded-xl p-6 shadow-md">
+                    <h2 class="text-lg font-bold text-slate-200 mb-4">🎥 Publish New Educational Lesson</h2>
+                    <form id="uploadForm" onsubmit="handleVideoUpload(event)" class="space-y-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Video Lesson Title</label>
+                            <input type="text" id="uploadTitle" required class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500" placeholder="e.g. Electromagnetic Waves Part 2">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Description / Notes Summary</label>
+                            <textarea id="uploadDesc" rows="3" required class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500" placeholder="Provide core takeaway concepts details..."></textarea>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Content Subscription Tier Monetization</label>
+                            <select id="uploadTier" onchange="togglePriceField()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500">
+                                <option value="base">Base Access Tier (Included in KES 3,000 Term Fee)</option>
+                                <option value="premium">Premium Access Tier (Extra Paywall Unlock Required)</option>
+                            </select>
+                        </div>
+                        <div id="priceFieldContainer" class="hidden">
+                            <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Premium Unlock Price (KES)</label>
+                            <input type="number" id="uploadPrice" value="100" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500">
+                        </div>
+                        <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-sm py-2.5 px-4 rounded-lg transition shadow-md">
+                            Upload Educational Video
+                        </button>
+                    </form>
+                </div>
+            </div>
+
+            <div class="lg:col-span-2 space-y-6">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div class="bg-slate-950 border border-slate-800 p-5 rounded-xl">
+                        <div class="text-xs font-semibold text-slate-400 tracking-wider uppercase mb-1">Weekly Compliant Count Contribution Target</div>
+                        <div id="teacherWeeklyCount" class="text-2xl font-black text-slate-100">0 / 3 Videos</div>
+                        <div class="text-[11px] text-slate-500 mt-1">Minimum 3 Base Tier uploads required per week</div>
+                    </div>
+                    <div class="bg-slate-950 border border-slate-800 p-5 rounded-xl bg-gradient-to-br from-slate-950 to-emerald-950/10">
+                        <div class="text-xs font-semibold text-slate-400 tracking-wider uppercase mb-1">Your Premium Earnings Balance</div>
+                        <div id="teacherEarnings" class="text-2xl font-black text-emerald-400">KES 0</div>
+                        <div class="text-[11px] text-slate-500 mt-1">Accumulated instantly from Premium passes & un-lockups</div>
+                    </div>
+                </div>
+
+                <div class="bg-slate-950 border border-slate-800 rounded-xl p-6">
+                    <h3 class="font-bold text-slate-200 mb-4 text-base">📋 Your Published Lessons Database Library</h3>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left text-sm text-slate-300">
+                            <thead class="bg-slate-900 text-xs text-slate-400 border-b border-slate-800 uppercase tracking-wider">
+                                <tr>
+                                    <th class="py-3 px-4">Topic Video Title</th>
+                                    <th class="py-3 px-4">Tier Model</th>
+                                    <th class="py-3 px-4">Access Price</th>
+                                    <th class="py-3 px-4">Platform Views Metric</th>
+                                }
+                                </tr>
+                            </thead>
+                            <tbody id="teacherVideosTable" class="divide-y divide-slate-800">
+                                </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="studentView" class="hidden space-y-6">
+            <div id="termPaywallAlert" class="hidden bg-gradient-to-r from-amber-950/40 via-slate-900 to-amber-950/40 border border-amber-950 p-8 rounded-2xl text-center flex flex-col items-center justify-center space-y-4 max-w-2xl mx-auto shadow-xl">
+                <div class="text-4xl">🛑</div>
+                <h2 class="text-xl font-black text-amber-400 tracking-wide">Term Academic Enrollment Access Suspended</h2>
+                <p class="text-sm text-slate-400 max-w-md">Your Kiamaina Senior School portal term access fee of KES 3,000 hasn't been allocated or recorded for the current running cycle calendar.</p>
+                <button onclick="triggerTermPaymentSimulation()" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm px-6 py-2.5 rounded-lg shadow-lg tracking-wide transition transform hover:-translate-y-0.5">
+                    Simulate Safaricom M-Pesa Payment (KES 3,000)
+                </button>
+            </div>
+
+            <div id="studentCatalog" class="space-y-8">
+                <div>
+                    <h2 class="text-base font-bold tracking-wider text-slate-400 uppercase mb-4 flex items-center space-x-2">
+                        <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                        <span>Base Core Curriculum Lessons (Term Access Content)</span>
+                    </h2>
+                    <div id="baseVideosGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        </div>
+                </div>
+
+                <div>
+                    <h2 class="text-base font-bold tracking-wider text-indigo-400 uppercase mb-4 flex items-center space-x-2">
+                        <span class="w-2 h-2 rounded-full bg-indigo-400"></span>
+                        <span>Premium Specialized Masterclass Additions</span>
+                    </h2>
+                    <div id="premiumVideosGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        </div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <script>
+        let allUsers = [];
+        let currentUser = null;
+        let selectedPremiumVideoContext = null;
+
+        window.addEventListener('DOMContentLoaded', async () => {
+            await reloadGlobalUsersConfig();
+        });
+
+        async function reloadGlobalUsersConfig() {
+            const res = await fetch('/api/users');
+            allUsers = await res.json();
+            
+            const selector = document.getElementById('userSelector');
+            const cachedId = selector.value;
+            
+            selector.innerHTML = '';
+            allUsers.forEach(u => {
+                const opt = document.createElement('option');
+                opt.value = u.id;
+                opt.textContent = `${u.name} (${u.role.toUpperCase()})`;
+                selector.appendChild(opt);
+            });
+            
+            if(cachedId && allUsers.some(u => u.id == cachedId)) {
+                selector.value = cachedId;
+            }
+            
+            switchContextUser();
+        }
+
+        function switchContextUser() {
+            const selectedId = document.getElementById('userSelector').value;
+            currentUser = allUsers.find(u => u.id == selectedId);
+            
+            // Toggle view panels interface mapping logic
+            document.getElementById('adminView').classList.add('hidden');
+            document.getElementById('teacherView').classList.add('hidden');
+            document.getElementById('studentView').classList.add('hidden');
+            
+            if (currentUser.role === 'admin') {
+                document.getElementById('adminView').classList.remove('hidden');
+                refreshAdminDashboard();
+            } else if (currentUser.role === 'teacher') {
+                document.getElementById('teacherView').classList.remove('hidden');
+                refreshTeacherDashboard();
+            } else if (currentUser.role === 'student') {
+                document.getElementById('studentView').classList.remove('hidden');
+                refreshStudentDashboard();
+            }
+        }
+
+        // --- ADMIN PIPELINE DISPATCH HANDLING ---
+        async function refreshAdminDashboard() {
+            const resMetrics = await fetch('/api/admin/metrics');
+            const metrics = await resMetrics.json();
+            
+            document.getElementById('metricStudents').textContent = metrics.total_students;
+            document.getElementById('metricTeachers').textContent = metrics.total_teachers;
+            document.getElementById('metricRevenue').textContent = 'KES ' + metrics.total_revenue.toLocaleString();
+            
+            const tbody = document.getElementById('adminStudentTable');
+            tbody.innerHTML = '';
+            
+            allUsers.filter(u => u.role === 'student').forEach(student => {
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-slate-900/50 transition";
+                tr.innerHTML = `
+                    <td class="py-3.5 px-4 font-bold text-slate-200">${student.name}</td>
+                    <td class="py-3.5 px-4 text-slate-400 font-mono text-xs">${student.email}</td>
+                    <td class="py-3.5 px-4">
+                        <span class="px-2.5 py-1 rounded text-xs font-bold ${student.active_term_paid ? 'bg-emerald-950 text-emerald-400 border border-emerald-900/40' : 'bg-rose-950 text-rose-400 border border-rose-900/40'}">
+                            ${student.active_term_paid ? 'Paid & Compliant' : 'Access Restricted'}
+                        </span>
+                    </td>
+                    <td class="py-3.5 px-4 text-right">
+                        ${student.active_term_paid ? 
+                          `<span class="text-xs text-slate-500 font-medium italic">Cleared Portfolio</span>` : 
+                          `<button onclick="executeAdminTermPayment(${student.id})" class="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-xs px-3 py-1.5 rounded transition">Simulate M-Pesa STK Push</button>`
+                        }
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        async function executeAdminTermPayment(studentId) {
+            showSpinner();
+            const formData = new FormData();
+            formData.append('student_id', studentId);
+            
+            const res = await fetch('/api/payments/simulate-term', { method: 'POST', body: formData });
+            await res.json();
+            
+            setTimeout(async () => {
+                hideSpinner();
+                await reloadGlobalUsersConfig();
+            }, 1000);
+        }
+
+        // --- TEACHER OPERATIONS HANDLERS ---
+        async function refreshTeacherDashboard() {
+            const res = await fetch(`/api/teacher/${currentUser.id}/metrics`);
+            const data = await res.json();
+            
+            document.getElementById('teacherWeeklyCount').textContent = `${data.weekly_count} / 3 Videos`;
+            if (data.weekly_count >= 3) {
+                document.getElementById('teacherWeeklyCount').className = "text-2xl font-black text-emerald-400";
+            } else {
+                document.getElementById('teacherWeeklyCount').className = "text-2xl font-black text-amber-500";
+            }
+            
+            document.getElementById('teacherEarnings').textContent = `KES ${data.total_earnings.toLocaleString()}`;
+            
+            const tbody = document.getElementById('teacherVideosTable');
+            tbody.innerHTML = '';
+            
+            data.videos.forEach(v => {
+                const tr = document.createElement('tr');
+                tr.className = "border-b border-slate-900 hover:bg-slate-900/40 transition text-slate-300";
+                tr.innerHTML = `
+                    <td class="py-3 px-4 font-semibold text-slate-200">${v.title}</td>
+                    <td class="py-3 px-4 uppercase text-xs font-mono tracking-wider">${v.tier_type}</td>
+                    <td class="py-3 px-4 text-slate-400">${v.tier_type === 'premium' ? 'KES ' + v.price_kes : 'Included'}</td>
+                    <td class="py-3 px-4 font-mono text-xs text-slate-400">${v.views} views</td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        function togglePriceField() {
+            const tier = document.getElementById('uploadTier').value;
+            const container = document.getElementById('priceFieldContainer');
+            if (tier === 'premium') {
+                container.classList.remove('hidden');
+            } else {
+                container.classList.add('hidden');
+            }
+        }
+
+        async function handleVideoUpload(e) {
+            e.preventDefault();
+            const formData = new FormData();
+            formData.append('teacher_id', currentUser.id);
+            formData.append('title', document.getElementById('uploadTitle').value);
+            formData.append('description', document.getElementById('uploadDesc').value);
+            formData.append('tier_type', document.getElementById('uploadTier').value);
+            formData.append('price_kes', document.getElementById('uploadPrice').value);
+            
+            await fetch('/api/videos/upload', { method: 'POST', body: formData });
+            
+            // Reset state views smoothly
+            document.getElementById('uploadTitle').value = '';
+            document.getElementById('uploadDesc').value = '';
+            refreshTeacherDashboard();
+        }
+
+        // --- STUDENT CATALOUGE DRAW INTERFACE ---
+        async function refreshStudentDashboard() {
+            const res = await fetch(`/api/videos?student_id=${currentUser.id}`);
+            const videos = await res.json();
+            
+            const baseGrid = document.getElementById('baseVideosGrid');
+            const premGrid = document.getElementById('premiumVideosGrid');
+            
+            baseGrid.innerHTML = '';
+            premGrid.innerHTML = '';
+            
+            if (!currentUser.active_term_paid) {
+                document.getElementById('termPaywallAlert').classList.remove('hidden');
+                document.getElementById('studentCatalog').classList.add('premium-blur');
+            } else {
+                document.getElementById('termPaywallAlert').classList.add('hidden');
+                document.getElementById('studentCatalog').classList.remove('premium-blur');
+            }
+            
+            videos.forEach(v => {
+                const card = document.createElement('div');
+                card.className = "bg-slate-950 border border-slate-800 rounded-xl overflow-hidden shadow-md flex flex-col justify-between";
+                
+                let mediaFrame = '';
+                if (v.has_access) {
+                    mediaFrame = `
+                        <div class="relative bg-black aspect-video">
+                            <video src="${v.video_url}" controls class="w-full h-full object-cover" controlsList="nodownload"></video>
+                        </div>
+                    `;
+                } else {
+                    mediaFrame = `
+                        <div onclick="openPaywallProtectionModal(${v.id}, ${v.teacher_id})" class="relative bg-slate-900 aspect-video cursor-pointer flex flex-col justify-center items-center group transition border-b border-slate-800">
+                            <div class="absolute inset-0 bg-slate-950/40 group-hover:bg-slate-950/20 transition flex flex-col items-center justify-center">
+                                <span class="text-2xl mb-1">🔒</span>
+                                <span class="text-xs bg-indigo-600/90 text-slate-100 font-bold px-3 py-1 rounded-full shadow tracking-wide uppercase">Unlock Paywall Asset</span>
+                            </div>
+                        </div>
+                    `;
+                }
+                
+                card.innerHTML = `
+                    <div>
+                        ${mediaFrame}
+                        <div class="p-5 space-y-2">
+                            <div class="text-[11px] font-mono uppercase tracking-wider text-emerald-400 font-semibold">${v.teacher_name}</div>
+                            <h3 class="font-bold text-sm text-slate-100 line-clamp-1">${v.title}</h3>
+                            <p class="text-xs text-slate-400 line-clamp-2">${v.description}</p>
+                        </div>
+                    </div>
+                    <div class="px-5 pb-5 pt-1 border-t border-slate-900/40 flex justify-between items-center bg-slate-950/60">
+                        <span class="text-[10px] font-bold tracking-widest text-slate-500 uppercase">${v.tier_type} pass</span>
+                        <span class="text-xs font-bold ${v.tier_type === 'premium' ? 'text-indigo-400':'text-slate-400'}">${v.tier_type === 'premium' ? 'KES ' + v.price_kes : 'Free Included'}</span>
+                    </div>
+                `;
+                
+                if(v.tier_type === 'base') {
+                    baseGrid.appendChild(card);
+                } else {
+                    premGrid.appendChild(card);
+                }
+            });
+        }
+
+        async function triggerTermPaymentSimulation() {
+            showSpinner();
+            const formData = new FormData();
+            formData.append('student_id', currentUser.id);
+            await fetch('/api/payments/simulate-term', { method: 'POST', body: formData });
+            
+            setTimeout(async () => {
+                hideSpinner();
+                await reloadGlobalUsersConfig();
+            }, 1200);
+        }
+
+        function openPaywallProtectionModal(videoId, teacherId) {
+            selectedPremiumVideoContext = { videoId, teacherId };
+            document.getElementById('premiumModal').classList.remove('hidden');
+            
+            document.getElementById('btnBuySingle').onclick = () => executePremiumCheckout('single');
+            document.getElementById('btnBuySub').onclick = () => executePremiumCheckout('subscription');
+        }
+
+        function closePremiumModal() {
+            document.getElementById('premiumModal').classList.add('hidden');
+            selectedPremiumVideoContext = null;
+        }
+
+        async function executePremiumCheckout(type) {
+            closePremiumModal();
+            showSpinner();
+            
+            const formData = new FormData();
+            formData.append('student_id', currentUser.id);
+            formData.append('payment_type', type);
+            if (type === 'single') formData.append('video_id', selectedPremiumVideoContext.videoId);
+            if (type === 'subscription') formData.append('teacher_id', selectedPremiumVideoContext.teacherId);
+            
+            await fetch('/api/payments/simulate-premium', { method: 'POST', body: formData });
+            
+            setTimeout(async () => {
+                hideSpinner();
+                await reloadGlobalUsersConfig();
+            }, 1200);
+        }
+
+        function showSpinner() { document.getElementById('paymentLoader').classList.remove('hidden'); }
+        function hideSpinner() { document.getElementById('paymentLoader').classList.add('hidden'); }
+    </script>
+</body>
+</html>
+    """
